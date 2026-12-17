@@ -19,7 +19,14 @@
 ###############################################################################
 
 from odoo import _, api, fields, models
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
+
+# States a student can put a submission in.
+STUDENT_STATES = ('draft', 'submit')
+# States in which a student can still edit a submission.
+STUDENT_EDITABLE_STATES = ('draft', 'submit', 'change')
+# Fields a student can not change once the submission exists.
+STUDENT_FIXED_FIELDS = ('student_id', 'assignment_id')
 
 
 class OpAssignmentSubLine(models.Model):
@@ -101,15 +108,59 @@ class OpAssignmentSubLine(models.Model):
         res = super(OpAssignmentSubLine, self).unlink()
         return res
 
+    def _is_assignment_staff(self):
+        """Return True for assignment users/managers and system flows."""
+        return self.env.su or self.env.user.has_group(
+            'openeducat_assignment.group_op_assignment_user')
+
     @api.model_create_multi
-    def create(self, vals):
+    def create(self, vals_list):
         if self.env.user.child_ids:
-            raise Warning(_('Invalid Action!\n Parent can not \
-            create Assignment Submissions!'))
-        return super(OpAssignmentSubLine, self).create(vals)
+            raise ValidationError(_(
+                "Invalid Action!\n"
+                "Parent can not create Assignment Submissions!"))
+        records = super(OpAssignmentSubLine, self).create(vals_list)
+        # Students start a submission as draft or submitted and without
+        # marks. Checked on the created records so that default values and
+        # duplicated records are covered as well.
+        if not self._is_assignment_staff():
+            for record in records.sudo():
+                if record.marks:
+                    raise AccessError(_(
+                        "Only faculty can set marks on an assignment "
+                        "submission."))
+                if record.state not in STUDENT_STATES:
+                    raise AccessError(_(
+                        "Only faculty can accept, reject or request changes "
+                        "on an assignment submission."))
+        return records
 
     def write(self, vals):
         if self.env.user.child_ids:
-            raise Warning(_('Invalid Action!\n Parent can not edit \
-            Assignment Submissions!'))
+            raise ValidationError(_(
+                "Invalid Action!\n"
+                "Parent can not edit Assignment Submissions!"))
+        # Students may edit and submit their own work. Marks and the review
+        # states (accept, reject, change request) are set by assignment
+        # users and managers only; system flows are not restricted.
+        if not self._is_assignment_staff():
+            if 'marks' in vals:
+                raise AccessError(_(
+                    "Only faculty can set marks on an assignment submission."))
+            if 'state' in vals and vals['state'] not in STUDENT_STATES:
+                raise AccessError(_(
+                    "Only faculty can accept, reject or request changes on "
+                    "an assignment submission."))
+            for record in self.sudo():
+                # A reviewed submission is final for the student. When a
+                # change is requested the student can edit and resubmit.
+                if record.state not in STUDENT_EDITABLE_STATES:
+                    raise AccessError(_(
+                        "This assignment submission has been reviewed and "
+                        "can no longer be changed."))
+                for fname in STUDENT_FIXED_FIELDS:
+                    if fname in vals and vals[fname] != record[fname].id:
+                        raise AccessError(_(
+                            "The student and the assignment of a submission "
+                            "can not be changed."))
         return super(OpAssignmentSubLine, self).write(vals)
