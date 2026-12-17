@@ -20,3 +20,4 @@
 
 from . import test_assignment
 from . import test_assignment_robust
+from . import test_assignment_access
