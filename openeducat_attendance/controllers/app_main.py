@@ -18,20 +18,38 @@
 #
 ###############################################################################
 
-from odoo import fields, http
+from odoo import _, fields, http
 from odoo.http import request
+from odoo.exceptions import AccessError, MissingError, ValidationError
 
 
 class OpAttendanceController(http.Controller):
 
+    # Only attendance staff can take attendance.
     @http.route(['/openeducat-attendance/take-attendance'], type='jsonrpc',
                 auth='user', methods=['POST'], csrf=False)
     def create_attendance_lines(self, **post):
+        if not request.env.user.has_group(
+                'openeducat_attendance.group_op_attendance_user'):
+            raise AccessError("Only attendance staff can take attendance.")
         sheet_id = post.get('attendance_sheet_id', False)
         if sheet_id:
+            # The sheet must exist and the current user must be allowed to
+            # edit it and to add attendance lines.
+            if isinstance(sheet_id, bool):
+                raise ValidationError(_("Invalid attendance sheet."))
+            try:
+                sheet_id = int(sheet_id)
+            except (TypeError, ValueError):
+                raise ValidationError(_("Invalid attendance sheet."))
+            user_sheet = request.env['op.attendance.sheet'].browse(
+                sheet_id).exists()
+            if not user_sheet:
+                raise MissingError(_("Attendance sheet not found."))
+            user_sheet.check_access('write')
+            request.env['op.attendance.line'].check_access('create')
             attend_lines = request.env['op.attendance.line'].sudo()
-            sheet = request.env['op.attendance.sheet'].sudo().browse(
-                [sheet_id])
+            sheet = user_sheet.sudo()
             all_student_search = request.env['op.student'].sudo().search(
                 [('course_detail_ids.course_id', '=',
                   sheet.register_id.course_id.id),
