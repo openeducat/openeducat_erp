@@ -40,6 +40,13 @@
             <field name="domain_force">['|', ('user_id','=',user.id), ('user_id','in',user.child_ids.ids)]</field>
         </record>
 
+        <record model="ir.rule" id="student_course_parent_login_rule">
+            <field name="name">Student Course Parent Login rule</field>
+            <field name="model_id" ref="openeducat_core.model_op_student_course"/>
+            <field name="groups" eval="[(4, ref('base.group_portal'))]"/>
+            <field name="domain_force">['|', ('student_id.user_id','=',user.id), ('student_id.user_id','in',user.child_ids.ids)]</field>
+        </record>
+
         <record model="ir.rule" id="op_parent_multi_comp_rule">
             <field name="name">Parent multi-company</field>
             <field name="model_id" ref="model_op_parent"/>
