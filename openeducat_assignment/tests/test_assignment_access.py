@@ -110,6 +110,7 @@ class TestAssignmentAccess(TransactionCase):
             'marks': 100,
             'description': 'Assignment description',
             'state': 'publish',
+            'allocation_ids': [(6, 0, (cls.student_a | cls.student_b).ids)],
         })
 
     def _reload(self, record):
@@ -326,3 +327,55 @@ class TestAssignmentAccess(TransactionCase):
         stored = self._reload(self.assignment)
         self.assertEqual(stored.description, 'Assignment description')
         self.assertEqual(stored.name, 'Access Assignment')
+
+    # ------------------------------------------------------------------
+    # Submission date and which assignments a student can submit to
+    # ------------------------------------------------------------------
+
+    def test_student_cannot_choose_submission_date(self):
+        """The server sets the submission date; a date sent by the student
+        is not kept and cannot be changed later."""
+        old = fields.Datetime.now() - datetime.timedelta(days=30)
+        line = self.Submission.with_user(self.user_a).create({
+            'assignment_id': self.other_assignment.id,
+            'student_id': self.student_a.id,
+            'state': 'submit',
+            'submission_date': old,
+        })
+        stored = self._reload(line)
+        self.assertGreater(stored.submission_date, old)
+        with self.assertRaises(AccessError):
+            line.with_user(self.user_a).write({'submission_date': old})
+
+    def test_submit_sets_submission_date(self):
+        """Submitting a draft records the time of the submit."""
+        old = fields.Datetime.now() - datetime.timedelta(days=30)
+        self.line_a.sudo().submission_date = old
+        self.line_a.with_user(self.user_a).write({'state': 'submit'})
+        self.assertGreater(self._reload(self.line_a).submission_date, old)
+
+    def test_student_cannot_submit_to_draft_assignment(self):
+        """A student cannot submit work for an assignment not yet published."""
+        draft = self._create_assignment('Draft Assignment')
+        draft.state = 'draft'
+        with self.assertRaises(AccessError):
+            self.Submission.with_user(self.user_a).create({
+                'assignment_id': draft.id,
+                'student_id': self.student_a.id,
+            })
+
+    def test_student_cannot_submit_to_unallocated_assignment(self):
+        """A student cannot submit work for an assignment not given to them."""
+        other = self._create_assignment('Not Allocated')
+        other.allocation_ids = [(6, 0, self.student_b.ids)]
+        with self.assertRaises(AccessError):
+            self.Submission.with_user(self.user_a).create({
+                'assignment_id': other.id,
+                'student_id': self.student_a.id,
+            })
+
+    def test_staff_can_set_submission_date(self):
+        """Faculty can still record a submission date."""
+        old = fields.Datetime.now() - datetime.timedelta(days=3)
+        self.line_a.with_user(self.staff_user).write({'submission_date': old})
+        self.assertEqual(self._reload(self.line_a).submission_date, old)
