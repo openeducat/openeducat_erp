@@ -119,12 +119,24 @@ class OpAssignmentSubLine(models.Model):
             raise ValidationError(_(
                 "Invalid Action!\n"
                 "Parent can not create Assignment Submissions!"))
+        staff = self._is_assignment_staff()
+        if not staff:
+            # the time is the server's, not a date sent by the student
+            now = fields.Datetime.now()
+            for vals in vals_list:
+                vals['submission_date'] = now
         records = super(OpAssignmentSubLine, self).create(vals_list)
         # Students start a submission as draft or submitted and without
         # marks. Checked on the created records so that default values and
         # duplicated records are covered as well.
-        if not self._is_assignment_staff():
+        if not staff:
             for record in records.sudo():
+                assignment = record.assignment_id
+                if assignment.state != 'publish' or \
+                        record.student_id not in assignment.allocation_ids:
+                    raise AccessError(_(
+                        "You can only submit work for a published assignment "
+                        "given to you."))
                 if record.marks:
                     raise AccessError(_(
                         "Only faculty can set marks on an assignment "
@@ -147,6 +159,11 @@ class OpAssignmentSubLine(models.Model):
             if 'marks' in vals:
                 raise AccessError(_(
                     "Only faculty can set marks on an assignment submission."))
+            if 'submission_date' in vals:
+                raise AccessError(_(
+                    "The submission date is set when the work is submitted."))
+            if vals.get('state') == 'submit':
+                vals = dict(vals, submission_date=fields.Datetime.now())
             if 'state' in vals and vals['state'] not in STUDENT_STATES:
                 raise AccessError(_(
                     "Only faculty can accept, reject or request changes on "
