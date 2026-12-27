@@ -85,8 +85,7 @@
         'static/src/scss/base.scss'
     ],
     'qweb': [
-        'static/src/xml/base.xml',
-        'static/src/xml/dashboard_ext_openeducat.xml'
+        'static/src/xml/base.xml'
     ],
     'js': [],
     'images': [
