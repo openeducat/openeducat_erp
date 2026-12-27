@@ -51,6 +51,35 @@ class OpParent(models.Model):
             self.mobile = self.name.phone
             self.email = self.name.email
 
+    def _check_parent_logins(self):
+        """A parent login must be a portal user who is not a student.
+
+        Staff (internal) users and student logins can only be linked by an
+        administrator with Access Rights: the parent record changes the
+        login (archive, children), and other roles must not reach those
+        accounts through it.
+        """
+        if self.env.su or self.env.user.has_group('base.group_erp_manager'):
+            return
+        users = self.mapped('user_id')
+        if not users:
+            return
+        student_logins = self.env['op.student'].sudo().with_context(
+            active_test=False).search([('user_id', 'in', users.ids)]).user_id
+        for user in users.sudo():
+            if not user.share or user in student_logins:
+                raise ValidationError(_(
+                    "%(user)s cannot be the login of a parent. Choose the "
+                    "parent's own portal user or create one.", user=user.name))
+
+    def _cascade_logins(self):
+        """Logins the parent record may archive or restore: portal users
+        that are not student logins."""
+        users = self.mapped('user_id').sudo().with_context(active_test=False)
+        students = self.env['op.student'].sudo().with_context(
+            active_test=False).search([('user_id', 'in', users.ids)]).user_id
+        return users.filtered(lambda u: u.share and u not in students)
+
     def _sync_children(self):
         """Make the parent login's child_ids match the logins of its students."""
         # Skip entirely when none of the parents have a login: there is
@@ -118,12 +147,15 @@ class OpParent(models.Model):
             if record.name and not record.name.is_parent:
                 record.name.is_parent = True
 
+        res._check_parent_logins()
         res._sync_children()
         return res
 
     def write(self, vals):
         old_users = self.user_id if 'user_id' in vals else self.env['res.users']
         res = super(OpParent, self).write(vals)
+        if 'user_id' in vals:
+            self._check_parent_logins()
         if 'student_ids' in vals or 'user_id' in vals:
             # a login that is no longer this parent's loses its children
             dropped = old_users - self.user_id
@@ -133,9 +165,11 @@ class OpParent(models.Model):
         if 'active' in vals:
             # Cascade archive/unarchive to the parent's login, so an archived
             # parent cannot keep signing in and seeing the (former) children.
+            # Only portal parent logins: staff and student accounts are never
+            # archived or restored through a parent record.
             touched_users = self.env['res.users']
             for rec in self:
-                if not rec.user_id:
+                if not rec.user_id or rec.user_id not in rec._cascade_logins():
                     continue
                 touched_users |= rec.user_id
                 if vals['active']:
