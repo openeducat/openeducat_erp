@@ -127,6 +127,49 @@ class OpStudent(models.Model):
                 raise ValidationError(_(
                     "Birth Date can't be greater than current date!"))
 
+    @api.model_create_multi
+    def create(self, vals_list):
+        res = super(OpStudent, self).create(vals_list)
+        res._check_student_logins()
+        return res
+
+    def write(self, vals):
+        res = super(OpStudent, self).write(vals)
+        if 'user_id' in vals:
+            self._check_student_logins()
+        return res
+
+    def _get_login_owners(self, users):
+        """Users among `users` that are already the login of another record:
+        another student here, other records in modules that extend this."""
+        return self.env['op.student'].sudo().with_context(
+            active_test=False).search([
+                ('user_id', 'in', users.ids),
+                ('id', 'not in', self.ids),
+            ]).user_id
+
+    def _check_student_logins(self):
+        """A student login must be a portal user who belongs to this student
+        only.
+
+        Internal users and logins of other people can only be linked by an
+        administrator with Access Rights: parents and portal pages give
+        access through the student's login, so other roles must not point it
+        at another account.
+        """
+        if self.env.su or self.env.user.has_group('base.group_erp_manager'):
+            return
+        users = self.mapped('user_id')
+        if not users:
+            return
+        owners = self._get_login_owners(users)
+        for user in users.sudo():
+            shared = len(self.filtered(lambda s: s.user_id == user)) > 1
+            if not user.share or user in owners or shared:
+                raise ValidationError(_(
+                    "%(user)s cannot be the login of this student. Choose the "
+                    "student's own portal user or create one.", user=user.name))
+
     @api.model
     def get_import_templates(self):
         return [{
