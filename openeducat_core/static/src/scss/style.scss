@@ -220,3 +220,33 @@ $o-cw-popover-header-height: 3rem;
 .o_cw_popover .o_popover_body > .o_card_record > .d-flex.align-items-center.gap-2 > :first-child {
     flex-shrink: 0;
 }
+
+// inline_char (the first / middle / last name fields in the student, faculty
+// and admission titles): the input is sized to its text, and core overlays the
+// translate badge ("EN") at the field's right edge, where the title rules
+// above zero the right padding core reserves for it, so the badge covered the
+// last letters of the name. Lay the badge out after the word instead, and only
+// while the field is hovered or focused (core hides it the same way, by
+// visibility), so the names keep their normal spacing otherwise.
+.o_form_view .o_field_widget.o_field_inline_char {
+    display: flex;
+    align-items: center;
+
+    > .o_field_input_buttons {
+        position: static;
+        height: auto;
+        margin-left: 4px;
+
+        .btn.o_field_translate {
+            position: static;
+            padding: 0 !important;
+        }
+    }
+    &:not(:hover):not(:focus-within) > .o_field_input_buttons,
+    // core renders the container for every field; keep it out of the flow
+    // when the field has no translate button (e.g. non-translatable names)
+    > .o_field_input_buttons:empty,
+    > .o_field_input_buttons:not(:has(.btn)) {
+        display: none;
+    }
+}
