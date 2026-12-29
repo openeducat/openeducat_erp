@@ -20,3 +20,8 @@
 
 from . import test_parent_common
 from . import test_parent
+from . import test_portal_student_course
+from . import test_portal_faculty
+from . import test_parent_login
+from . import test_parent_contact
+from . import test_parent_user_access

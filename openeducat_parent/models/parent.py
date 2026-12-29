@@ -48,6 +48,66 @@ class OpParent(models.Model):
             self.mobile = self.name.mobile
             self.email = self.name.email
 
+    def _check_parent_logins(self):
+        """A parent login must be a portal user who is not a student.
+
+        Staff (internal) users and student logins can only be linked by an
+        administrator with Access Rights: the parent record changes the
+        login (children), and other roles must not reach those accounts
+        through it.
+        """
+        if self.env.su or self.env.user.has_group('base.group_erp_manager'):
+            return
+        users = self.mapped('user_id')
+        if not users:
+            return
+        student_logins = self.env['op.student'].sudo().with_context(
+            active_test=False).search([('user_id', 'in', users.ids)]).user_id
+        for user in users.sudo():
+            if not user.share or user in student_logins:
+                raise ValidationError(_(
+                    "%(user)s cannot be the login of a parent. Choose the "
+                    "parent's own portal user or create one.", user=user.name))
+
+    def _child_logins(self):
+        """Logins copied to the parent login's children: the portal logins
+        of the parent's students. Internal users are never added."""
+        return self.sudo().student_ids.user_id.filtered('share')
+
+    def _check_parent_contacts(self):
+        """The contact that gets a parent login must be the parent's own.
+
+        Contacts of companies, students, faculty, employees and internal
+        users are refused: a portal login on such a contact would sign in as
+        that person. Only an administrator with Access Rights can do it.
+        """
+        if self.env.su or self.env.user.has_group('base.group_erp_manager'):
+            return
+        partners = self.mapped('name').sudo()
+        if not partners:
+            return
+        ids = partners.ids
+        no_archived = {'active_test': False}
+        taken = (
+            self.env['op.student'].sudo().with_context(**no_archived).search(
+                [('partner_id', 'in', ids)]).partner_id
+            | self.env['op.faculty'].sudo().with_context(**no_archived).search(
+                [('partner_id', 'in', ids)]).partner_id
+            | self.env['hr.employee'].sudo().with_context(**no_archived).search(
+                [('work_contact_id', 'in', ids)]).work_contact_id
+            | self.env['res.users'].sudo().with_context(**no_archived).search(
+                [('partner_id', 'in', ids), ('share', '=', False)]).partner_id
+            | self.env['res.company'].sudo().with_context(**no_archived).search(
+                [('partner_id', 'in', ids)]).partner_id
+        )
+        for partner in partners:
+            if partner.is_company or partner in taken:
+                raise ValidationError(_(
+                    "%(contact)s cannot get a parent login: this contact "
+                    "belongs to a company, student, faculty, employee or "
+                    "internal user. Choose or create the parent's own "
+                    "contact.", contact=partner.display_name))
+
     @api.model_create_multi
     def create(self, vals_list):
         for vals in vals_list:
@@ -95,11 +155,12 @@ class OpParent(models.Model):
                 vals['mobile'] = parent_mobile
 
         res = super(OpParent, self).create(vals_list)
+        res._check_parent_logins()
 
         for record in res:
             if record.student_ids and record.name.user_id:
-                user_ids = [s.user_id.id for s in record.student_ids if s.user_id]
-                record.user_id.child_ids = [(6, 0, user_ids)]
+                user_ids = record._child_logins().ids
+                record.user_id.sudo().child_ids = [(6, 0, user_ids)]
 
             if record.name and not record.name.is_parent:
                 record.name.is_parent = True
@@ -107,33 +168,57 @@ class OpParent(models.Model):
         return res
 
     def write(self, vals):
+        res = super(OpParent, self).write(vals)
+        if 'user_id' in vals:
+            self._check_parent_logins()
         for rec in self:
-            res = super(OpParent, self).write(vals)
-            if vals.get('student_ids', False) and rec.name.user_id:
-                student_ids = rec.student_ids.browse(rec.student_ids.ids)
-                usr_ids = [student_id.user_id.id for student_id in student_ids
-                           if student_id.user_id]
-                rec.user_id.child_ids = [(6, 0, usr_ids)]
-            rec.env.registry.clear_cache()
-            return res
+            if vals.get('student_ids', False) and rec.name.user_id \
+                    and rec.active:
+                usr_ids = rec._child_logins().ids
+                rec.user_id.sudo().child_ids = [(6, 0, usr_ids)]
+        if 'active' in vals:
+            self._sync_login_active(vals['active'])
+        self.env.registry.clear_cache()
+        return res
+
+    def _sync_login_active(self, active):
+        """Archive or restore the parent's login with the parent.
+
+        An archived parent has no login that still signs in and sees the
+        children. Only portal logins follow the parent: a staff user linked
+        by an administrator is never archived from here.
+        """
+        for rec in self:
+            user = rec.sudo().with_context(active_test=False).user_id
+            if not user or not user.share:
+                continue
+            if active:
+                user.write({
+                    'active': True,
+                    'child_ids': [(6, 0, rec._child_logins().ids)],
+                })
+            else:
+                user.write({'active': False, 'child_ids': [(6, 0, [])]})
 
     def unlink(self):
         for record in self:
             if record.name.user_id:
-                record.user_id.child_ids = [(6, 0, [])]
-            return super(OpParent, self).unlink()
+                record.user_id.sudo().child_ids = [(6, 0, [])]
+        return super(OpParent, self).unlink()
 
     def create_parent_user(self):
-        template = self.env.ref('openeducat_parent.parent_template_user')
-        users_res = self.env['res.users']
+        # The login is created as superuser: parent managers only read
+        # user accounts. Its contact, groups and children come from the
+        # checked parent record and the parent user template.
+        template = self.env.ref('openeducat_parent.parent_template_user').sudo()
+        users_res = self.env['res.users'].sudo()
         for record in self:
+            record._check_parent_contacts()
             if not record.name.email:
                 raise ValidationError(_('Update parent email id first.'))
             if not record.name.user_id:
                 groups_id = template and template.groups_id or False
-                user_ids = [
-                    parent.user_id.id for
-                    parent in record.student_ids if parent.user_id]
+                user_ids = record._child_logins().ids
                 user_id = users_res.create({
                     'name': record.name.name,
                     'partner_id': record.name.id,
@@ -159,6 +244,12 @@ class OpStudent(models.Model):
 
     parent_ids = fields.Many2many('op.parent', string='Parent')
 
+    def _get_login_owners(self, users):
+        """A parent's login is never also a student login."""
+        parents = self.env['op.parent'].sudo().with_context(
+            active_test=False).search([('user_id', 'in', users.ids)])
+        return super()._get_login_owners(users) | parents.user_id
+
     @api.model_create_multi
     def create(self, vals):
         res = super(OpStudent, self).create(vals)
@@ -166,9 +257,8 @@ class OpStudent(models.Model):
             if values.get('parent_ids', False):
                 for parent_id in res.parent_ids:
                     if parent_id.user_id:
-                        user_ids = [student.user_id.id for student
-                                    in parent_id.student_ids if student.user_id]
-                        parent_id.user_id.child_ids = [(6, 0, user_ids)]
+                        user_ids = parent_id._child_logins().ids
+                        parent_id.user_id.sudo().child_ids = [(6, 0, user_ids)]
         return res
 
     def write(self, vals):
@@ -178,21 +268,23 @@ class OpStudent(models.Model):
             if self.parent_ids:
                 for parent in self.parent_ids:
                     if parent.user_id:
-                        user_ids = [parent.user_id.id for parent in parent.student_ids
-                                    if parent.user_id]
-                        parent.user_id.child_ids = [(6, 0, user_ids)]
+                        user_ids = parent._child_logins().ids
+                        parent.user_id.sudo().child_ids = [(6, 0, user_ids)]
             else:
-                user_ids = self.env['res.users'].search([
+                user_ids = self.env['res.users'].sudo().search([
                     ('child_ids', 'in', self.user_id.id)])
                 for user_id in user_ids:
                     child_ids = user_id.child_ids.ids
                     child_ids.remove(self.user_id.id)
                     user_id.child_ids = [(6, 0, child_ids)]
         if vals.get('user_id', False):
-            for parent_id in self.parent_ids:
-                child_ids = parent_id.user_id.child_ids.ids
-                child_ids.append(vals['user_id'])
-                parent_id.name.user_id.child_ids = [(6, 0, child_ids)]
+            # A login change alone re-syncs the student's parents with sudo:
+            # a user who may edit students does not always have access to
+            # parent records. Only portal student logins become children.
+            for parent_id in self.sudo().parent_ids:
+                if parent_id.user_id:
+                    parent_id.user_id.child_ids = [
+                        (6, 0, parent_id._child_logins().ids)]
         self.env.registry.clear_cache()
         return res
 
@@ -200,9 +292,9 @@ class OpStudent(models.Model):
         for record in self:
             if record.parent_ids:
                 for parent_id in record.parent_ids:
-                    child_ids = parent_id.user_id.child_ids.ids
-                    child_ids.remove(record.user_id.id)
-                    parent_id.name.user_id.child_ids = [(6, 0, child_ids)]
+                    if parent_id.user_id and record.user_id:
+                        parent_id.user_id.sudo().child_ids = [
+                            (3, record.user_id.id)]
         return super(OpStudent, self).unlink()
 
     def get_parent(self):
