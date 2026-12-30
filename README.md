@@ -15,7 +15,7 @@ OpenEduCat is a powerful, feature-rich **Open Source Educational ERP** designed 
 - [Installation](#installation)
 - [Documentation 📖](#documentation-)
 - [Community & Support 🤝](#community--support-)
-- [Roadmap 🗺️](#roadmap-)
+- [Roadmap 🗺️](#roadmap)
 - [License 📄](#license-)
 - [Contact 📞](#contact-)
 
@@ -54,6 +54,8 @@ Experience OpenEduCat firsthand:
 
 ---
 
+<a name="installation"></a>
+
 ## Installation 🛠️
 
 - Follow these steps to set up OpenEduCat Community Edition (https://doc.openeducat.org/administration/install.html)
@@ -81,6 +83,8 @@ Join our active and vibrant community:
   - Facebook: [OpenEduCat Facebook Page](https://facebook.com/openeducat)
 
 ---
+
+<a name="roadmap"></a>
 
 ## Roadmap 🗺️
 
