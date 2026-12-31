@@ -25,3 +25,4 @@ from . import test_portal_faculty
 from . import test_parent_login
 from . import test_parent_contact
 from . import test_parent_user_access
+from . import test_parent_faculty_read
