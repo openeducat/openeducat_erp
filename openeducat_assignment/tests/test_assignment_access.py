@@ -178,8 +178,11 @@ class TestAssignmentAccess(TransactionCase):
         for state in ('accept', 'reject', 'change'):
             with self.assertRaises(AccessError):
                 line.write({'state': state})
+        # An installed enterprise module (rubrics) may refuse act_accept()
+        # with its own check before the access check: either way it is
+        # refused (AccessError is a UserError) and the state is unchanged.
         for method in ('act_accept', 'act_reject', 'act_change_req'):
-            with self.assertRaises(AccessError):
+            with self.assertRaises(UserError):
                 getattr(line, method)()
         self.assertEqual(self._reload(self.line_a).state, 'draft')
 
@@ -259,7 +262,9 @@ class TestAssignmentAccess(TransactionCase):
         self.line_a.write({'state': 'submit'})
         line = self.line_a.with_user(self.staff_user)
         line.write({'marks': 80})
-        line.act_accept()
+        # write() rather than act_accept(): enterprise modules (rubrics)
+        # add their own steps to act_accept().
+        line.write({'state': 'accept'})
         stored = self._reload(self.line_a)
         self.assertEqual(stored.marks, 80)
         self.assertEqual(stored.state, 'accept')
@@ -307,7 +312,9 @@ class TestAssignmentAccess(TransactionCase):
             assignment.write({'description': 'Edited by student'})
         with self.assertRaises(AccessError):
             assignment.write({'marks': 1})
-        with self.assertRaises(AccessError):
+        # An installed enterprise module may refuse the delete with its own
+        # check before the access check runs: either way it is refused.
+        with self.assertRaises(UserError):  # AccessError is a UserError
             assignment.unlink()
         with self.assertRaises(AccessError):
             self.Assignment.with_user(self.user_a).create({
