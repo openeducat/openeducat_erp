@@ -9,4 +9,6 @@ access_op_subject_parent,name_op_subject_parent,op.subject,base.group_portal,r,
 access_op_student_parent,op_student_parent,op.student,base.group_portal,r,"['|', ('user_id', '=', user.id), ('user_id', 'in', user.child_ids.ids)]"
 access_op_student_course_parent,op_student_course_parent,op.student.course,base.group_portal,r,"['|', ('student_id.user_id', '=', user.id), ('student_id.user_id', 'in', user.child_ids.ids)]"
 access_op_parent_relationship_back_office_admin,name_op_parent_relationship_back_office_admin,op.parent.relationship,openeducat_parent.group_op_parent_manager,crud,
+access_op_parent_faculty,op.parent faculty,op.parent,openeducat_core.group_op_faculty,r,
+access_op_parent_relationship_faculty,op.parent.relationship faculty,op.parent.relationship,openeducat_core.group_op_faculty,r,
 op_parent_multi_company,op.parent multi-company,op.parent,,crud,"['|', ('company_id', '=', False), '&', ('company_id', 'in', company_ids), '|', ('company_id', 'child_of', [user.company_id.id]), ('company_id', 'in', user.company_ids.ids)]"
