@@ -18,7 +18,7 @@
 #
 ###############################################################################
 
-from odoo import api, fields, models
+from odoo import fields, models
 
 
 class OpAttendanceType(models.Model):
@@ -38,31 +38,3 @@ class OpAttendanceType(models.Model):
     company_id = fields.Many2one(
         "res.company", string="Company", default=lambda self: self.env.company
     )
-
-    @api.onchange('present')
-    def _onchange_present(self):
-        if self.present:
-            self.absent = False
-            self.excused = False
-            self.late = False
-
-    @api.onchange('absent')
-    def _onchange_absent(self):
-        if self.absent:
-            self.present = False
-            self.excused = False
-            self.late = False
-
-    @api.onchange('excused')
-    def _onchange_excused(self):
-        if self.excused:
-            self.present = False
-            self.absent = False
-            self.late = False
-
-    @api.onchange('late')
-    def _onchange_late(self):
-        if self.late:
-            self.present = False
-            self.absent = False
-            self.excused = False
